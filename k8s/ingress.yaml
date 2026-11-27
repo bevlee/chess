@@ -1,0 +1,21 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: chess
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - chess.bevsoft.com
+      secretName: chess-tls
+  rules:
+    - host: chess.bevsoft.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: chess
+                port:
+                  number: 80

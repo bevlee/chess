@@ -1,0 +1,23 @@
+apiVersion: skaffold/v4beta14
+kind: Config
+metadata:
+  name: chess
+build:
+  platforms: [linux/arm64]
+  tagPolicy:
+    gitCommit:
+      variant: Tags
+  local:
+    push: true
+    useBuildkit: true
+    useDockerCLI: true
+  artifacts:
+    - image: docker.io/bevdev1/chess
+      docker:
+        dockerfile: Dockerfile
+manifests:
+  kustomize:
+    paths: [k8s]
+deploy:
+  kubectl:
+    defaultNamespace: chess
