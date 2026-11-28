@@ -9,6 +9,7 @@
   import { lessons } from './curriculum.js';
   import { planQuestions } from './plans.js';
   import { assessMove } from './training.js';
+  import { shouldAutoReply } from './opponent.js';
   let boardElement, board, engine;
   const initialRoot = { fen: lessons[0].startFen, children: [], parent: null, san: 'Start' };
   let root = $state.raw(initialRoot);
@@ -21,13 +22,15 @@
   let activeLesson = $state(0);
   const lesson = $derived(activeLesson >= 0 ? lessons[activeLesson] : null);
   let lessonMode = $state('learn');
+  let autoOpponent = $state(true);
   let planIndex = $state(0);
   let feedback = $state('');
   let stats = $state({ correct: 0, errors: 0, hints: 0 });
   const lessonState = $derived(lesson ? lessonProgress(lesson, current.fen) : null);
   const testing = $derived(Boolean(lesson && (lessonMode === 'plans' || lessonMode === 'recall')));
+  const autoReply = $derived(Boolean(lesson && shouldAutoReply(lessonMode, autoOpponent, lessonState?.step)));
   $effect(() => {
-    if (lessonMode !== 'recall' || !lessonState?.step || lessonState.step.color !== 'b') return;
+    if (!autoReply) return;
     const step = lessonState.step;
     const timer = setTimeout(() => play(step.from, step.to, undefined, 'lesson'), 700);
     return () => clearTimeout(timer);
@@ -39,7 +42,7 @@
   function sync() {
     const position = game();
     fenInput = current.fen; lines = []; promotion = null;
-    board?.set({ fen: current.fen, orientation, turnColor: position.turn() === 'w' ? 'white' : 'black', check: position.isCheck(), drawable: { autoShapes: [] }, lastMove: current.move ? [current.move.from, current.move.to] : [], movable: { color: position.turn() === 'w' ? 'white' : 'black', dests: (lesson && lessonMode === 'plans') || (testing && position.turn() === 'b') ? new Map() : destinations(position) } });
+    board?.set({ fen: current.fen, orientation, turnColor: position.turn() === 'w' ? 'white' : 'black', check: position.isCheck(), drawable: { autoShapes: [] }, lastMove: current.move ? [current.move.from, current.move.to] : [], movable: { color: position.turn() === 'w' ? 'white' : 'black', dests: (lesson && lessonMode === 'plans') || autoReply ? new Map() : destinations(position) } });
     if (lesson && lessonMode === 'learn') {
       const step = lessonProgress(lesson, current.fen).step;
       if (step) showArrow(step.arrow);
@@ -53,6 +56,7 @@
   function navigate(node) { current = node; sync(); }
   function play(from, to, choice, source = 'player') {
     if (lesson && lessonMode === 'plans') return;
+    if (autoReply && source === 'player') { sync(); return; }
     try {
       const position = game();
       const options = position.moves({ verbose: true }).filter(m => m.from === from && m.to === to);
@@ -64,7 +68,7 @@
           if (testing) stats.errors++;
           feedback = assessment.message; sync(); return;
         }
-        if (testing && source === 'player' && assessment.step.color === 'w') stats.correct++;
+        if (testing && source === 'player') stats.correct++;
         feedback = `${assessment.step.color === 'w' ? 'Lesson move' : 'Black replies'}: ${move.san}. ${assessment.step.explanation}`;
       }
       let child = current.children.find(n => n.fen === position.fen());
@@ -79,6 +83,11 @@
   function loadScenario(index) { activeLesson = -1; loadFen(scenarios[+index].fen, +index); }
   function chooseLesson(index) { activeLesson = index; planIndex = 0; lessonMode = 'learn'; feedback = ''; stats = { correct: 0, errors: 0, hints: 0 }; training = true; loadFen(lessons[index].startFen); }
   function setLessonMode(mode) { lessonMode = mode; feedback = ''; stats = { correct: 0, errors: 0, hints: 0 }; training = true; planIndex = 0; loadFen(mode === 'plans' ? planQuestions[lesson.id][0].fen : lesson.startFen); }
+  function setAutoOpponent(value) {
+    autoOpponent = value;
+    try { localStorage.setItem('pattern-lab-opponent', value ? 'auto' : 'manual'); } catch { /* Preference still applies for this session. */ }
+    sync();
+  }
   function nextPlan() { planIndex++; feedback = ''; loadFen(planQuestions[lesson.id][planIndex].fen); }
   function jumpLesson(fen) {
     const find = node => node.fen === fen ? node : node.children.map(find).find(Boolean);
@@ -109,6 +118,7 @@
   onMount(() => {
     board = Chessground(boardElement, { fen: current.fen, movable: { free: false, events: { after: (from,to) => play(from,to) } }, drawable: { enabled: true }, animation: { enabled: true, duration: 180 } });
     try { const data = JSON.parse(localStorage.getItem('pattern-lab-positions') || '[]'); saved = Array.isArray(data) ? data.filter(x => typeof x?.fen === 'string' && typeof x?.name === 'string') : []; } catch { /* fresh storage */ }
+    try { autoOpponent = localStorage.getItem('pattern-lab-opponent') !== 'manual'; } catch { /* Use default. */ }
     sync(); return () => { board.destroy(); engine?.destroy(); };
   });
 </script>
@@ -129,12 +139,12 @@
       <p class="board-tip">Drag or click to move · Right-drag to draw arrows</p>
     </section>
     <aside>
-      {#if lesson}<MorraCoach {lesson} fen={current.fen} mode={lessonMode} {feedback} {stats} {planIndex} onNextPlan={nextPlan} onMode={setLessonMode} onPlay={(step, source) => play(step.from, step.to, undefined, source)} onJump={jumpLesson} onArrow={showArrow} onHint={() => stats.hints++} />{:else}<section class="panel"><h2>Free exploration</h2><p class="secondary">Try candidate moves, compare branches, or choose a guided lesson above.</p><label for="scenario">Example position</label><select id="scenario" value={selected} onchange={e => loadScenario(e.currentTarget.value)}>{#if selected === -1}<option value={-1} disabled>Custom position</option>{/if}{#each scenarios as scenario, i}<option value={i}>{scenario.name}</option>{/each}</select></section>{/if}
+      {#if lesson}<MorraCoach {lesson} fen={current.fen} mode={lessonMode} {feedback} {stats} {autoOpponent} {autoReply} onOpponent={setAutoOpponent} {planIndex} onNextPlan={nextPlan} onMode={setLessonMode} onPlay={(step, source) => play(step.from, step.to, undefined, source)} onJump={jumpLesson} onArrow={showArrow} onHint={() => stats.hints++} />{:else}<section class="panel"><h2>Free exploration</h2><p class="secondary">Try candidate moves, compare branches, or choose a guided lesson above.</p><label for="scenario">Example position</label><select id="scenario" value={selected} onchange={e => loadScenario(e.currentTarget.value)}>{#if selected === -1}<option value={-1} disabled>Custom position</option>{/if}{#each scenarios as scenario, i}<option value={i}>{scenario.name}</option>{/each}</select></section>{/if}
       <section class="panel analysis"><div class="panel-title"><h2>Engine perspective</h2><span class="small-tag">STOCKFISH 19</span></div>{#if testing}<p class="secondary">Stockfish is hidden during recall. Finish this pass or choose Explore to analyze other moves.</p>{:else if !visible}<div class="hidden-analysis"><span class="large-knight">♘</span><h3>First, trust your calculation.</h3><p>Imagine your move, their best reply, and your next move. Reveal the engine when you have a plan.</p><button class="primary reveal" onclick={reveal}>Reveal Stockfish analysis</button></div>{:else}<p class="engine-status" role="status">{engineStatus}</p><p class="score-note">Scores favor White when positive; Black when negative.</p>{#each lines as line}<button class="engine-line" onclick={() => follow(line)} title="Play the first move"><span class="score">{scoreLabel(line)}</span><span class="line-moves">{lineToSan(current.fen, line.moves).slice(0,8).join(' ')}</span><span class="depth">d{line.depth}</span></button>{/each}<button class="quiet" onclick={() => { lines = []; analyze(); }}>Analyze again</button>{/if}</section>
       <section class="panel"><div class="panel-title"><h2>Variation notebook</h2><span class="small-tag">EXPLORE</span></div><div class="move-list"><button disabled={testing} class:chosen={current === root} onclick={() => navigate(root)}>Start</button>{#each path as node, i}<button disabled={testing} class:chosen={current === node} onclick={() => navigate(node)}>{i + 1}. {node.san}</button>{/each}</div>{#if current.children.length}<p class="branch-label">Continue a saved branch</p><div class="move-list">{#each current.children as child}<button disabled={testing} onclick={() => navigate(child)}>{child.san}</button>{/each}</div>{:else}<p class="secondary">Play a move to explore a continuation. Go back and try another to keep both branches.</p>{/if}</section>
     </aside>
   </div>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  <div class="bottom-grid"><section class="panel"><h2>Your calculation notebook</h2><label for="thoughts">What is your plan, and what could Black do?</label><textarea id="thoughts" bind:value={note} placeholder="My target is… I need to prepare… Their strongest reply could be…" rows="3"></textarea><div class="actions"><button onclick={save}>Save position & notes</button></div></section><section class="panel"><h2>About this workshop</h2><p class="secondary">Two Grand Prix lines and four Morra lessons connect opening moves with development, central pressure, and defensive awareness. Follow the complete introductory line, recall its moves, then choose the right plan for selected positions. Black follows the selected line during tests; adaptive opponents are a future step.</p><p class="secondary">References: <a href="https://www.simonandschuster.biz/books/Starting-Out-Sicilian-Grand-Prix-Attack/Gawain-Jones/9781857445473" target="_blank" rel="noreferrer">Starting Out: Sicilian Grand Prix Attack by Gawain Jones</a>; <a href="https://www.simonandschuster.com/books/Mayhem-in-the-Morra/Marc-Esserman/9781907982217" target="_blank" rel="noreferrer">Mayhem in the Morra! by Marc Esserman</a>. Lesson notes here are original, not copied book annotations.</p></section><section class="panel"><h2>Bring your own position</h2><label for="fen">FEN position</label><div class="input-row"><input id="fen" bind:value={fenInput} spellcheck="false"><button onclick={customFen}>Load FEN</button></div><details><summary>Import a PGN game</summary><textarea aria-label="PGN game" bind:value={pgnInput} rows="4" placeholder="Paste a PGN game here"></textarea><button onclick={loadPgn}>Import game</button></details></section><section class="panel"><h2>Saved positions <span class="muted">{saved.length}</span></h2>{#if !saved.length}<p class="secondary">Keep positions you want to revisit. Notes and positions stay in this browser.</p>{:else}<div class="saved-list">{#each saved as entry, i}<div><button class="quiet" onclick={() => restore(entry)}>{entry.name}</button><button class="quiet" aria-label={`Delete ${entry.name}`} onclick={() => remove(i)}>Delete</button></div>{/each}</div>{/if}</section></div>
+  <div class="bottom-grid"><section class="panel"><h2>Your calculation notebook</h2><label for="thoughts">What is your plan, and what could Black do?</label><textarea id="thoughts" bind:value={note} placeholder="My target is… I need to prepare… Their strongest reply could be…" rows="3"></textarea><div class="actions"><button onclick={save}>Save position & notes</button></div></section><section class="panel"><h2>About this workshop</h2><p class="secondary">Two Grand Prix lines and four Morra lessons connect opening moves with development, central pressure, and defensive awareness. Follow the complete introductory line, recall its moves, then choose the right plan for selected positions. Choose automatic Black replies or play both sides during Learn and Recall. Auto-play follows the selected lesson line; adaptive opponents are a future step.</p><p class="secondary">References: <a href="https://www.simonandschuster.biz/books/Starting-Out-Sicilian-Grand-Prix-Attack/Gawain-Jones/9781857445473" target="_blank" rel="noreferrer">Starting Out: Sicilian Grand Prix Attack by Gawain Jones</a>; <a href="https://www.simonandschuster.com/books/Mayhem-in-the-Morra/Marc-Esserman/9781907982217" target="_blank" rel="noreferrer">Mayhem in the Morra! by Marc Esserman</a>. Lesson notes here are original, not copied book annotations.</p></section><section class="panel"><h2>Bring your own position</h2><label for="fen">FEN position</label><div class="input-row"><input id="fen" bind:value={fenInput} spellcheck="false"><button onclick={customFen}>Load FEN</button></div><details><summary>Import a PGN game</summary><textarea aria-label="PGN game" bind:value={pgnInput} rows="4" placeholder="Paste a PGN game here"></textarea><button onclick={loadPgn}>Import game</button></details></section><section class="panel"><h2>Saved positions <span class="muted">{saved.length}</span></h2>{#if !saved.length}<p class="secondary">Keep positions you want to revisit. Notes and positions stay in this browser.</p>{:else}<div class="saved-list">{#each saved as entry, i}<div><button class="quiet" onclick={() => restore(entry)}>{entry.name}</button><button class="quiet" aria-label={`Delete ${entry.name}`} onclick={() => remove(i)}>Delete</button></div>{/each}</div>{/if}</section></div>
 </main>
 <footer><span>Built with Lichess Chessground · chess.js · Stockfish</span><span>Analysis runs on your device. No account needed. {#if import.meta.env.PROD}<a href="/chess-source.tar.gz" download>Source code</a>{/if}</span></footer>

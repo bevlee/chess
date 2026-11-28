@@ -2,7 +2,7 @@
   import { lessonProgress } from './morra.js';
   import PlanQuiz from './PlanQuiz.svelte';
   import { planQuestions } from './plans.js';
-  let { lesson, fen, mode, feedback, stats, onMode, onPlay, onJump, onArrow, onHint, planIndex, onNextPlan } = $props();
+  let { lesson, fen, mode, feedback, stats, autoOpponent, autoReply, onOpponent, onMode, onPlay, onJump, onArrow, onHint, planIndex, onNextPlan } = $props();
   let hint = $state(false);
   const progress = $derived(lessonProgress(lesson, fen));
   const testing = $derived(mode === 'plans' || mode === 'recall');
@@ -18,6 +18,12 @@
     <button class:active={mode === 'plans'} onclick={() => onMode('plans')}>3. Choose a plan</button>
     <button class:active={mode === 'explore'} onclick={() => onMode('explore')}>Explore</button>
   </div>
+  {#if mode === 'learn' || mode === 'recall'}
+    <fieldset class="opponent-choice"><legend>Who plays Black?</legend><div>
+      <button type="button" aria-pressed={!autoOpponent} class:selected={!autoOpponent} onclick={() => onOpponent(false)}>I play both sides</button>
+      <button type="button" aria-pressed={autoOpponent} class:selected={autoOpponent} onclick={() => onOpponent(true)}>Auto-play the opponent</button>
+    </div><p>{autoOpponent ? 'You play White. Black follows this lesson’s replies automatically.' : 'You play White and Black. Both sides follow the selected lesson line.'}</p></fieldset>
+  {/if}
   {#if mode === 'plans'}
     <PlanQuiz questions={planQuestions[lesson.id]} index={planIndex} onNext={onNextPlan} onRestart={() => onMode('plans')} />
   {:else}
@@ -34,9 +40,9 @@
     <button onclick={() => onJump(lesson.startFen)}>Return to lesson position</button>
   {:else}
     <div class="coach-message"><span class="eyebrow">{progress.step.color === 'w' ? 'WHITE TO MOVE' : 'BLACK’S REPLY'} · {progress.index + 1} / {lesson.steps.length}</span>
-    <h3>{lesson.id === 'defence' ? 'Follow the trap, then rewind.' : progress.step.color === 'b' && testing ? 'Black is responding…' : mode === 'learn' ? `The lesson move is ${progress.step.san}` : mode === 'recall' ? 'Recall the move on the board.' : 'What would you play here?'}</h3>
+    <h3>{lesson.id === 'defence' ? 'Follow the trap, then rewind.' : autoReply ? 'Black is responding…' : mode === 'learn' ? `The lesson move is ${progress.step.san}` : mode === 'recall' ? (progress.step.color === 'b' ? 'Recall Black’s reply on the board.' : 'Recall White’s move on the board.') : 'What would you play here?'}</h3>
     {#if mode === 'learn' || hint}<p class="move-guidance"><strong>{progress.step.san}</strong> — {progress.step.explanation}</p>{:else}<p>{testing ? 'Make the move from the line you studied. A different legal move will return to this position for another try.' : 'Think about what your move achieves and your opponent’s strongest response.'}</p>{/if}</div>
-    <div class="actions">{#if mode !== 'learn'}<button disabled={testing && progress.step.color === 'b'} onclick={showHint}>{hint ? 'Show arrow again' : 'Give me a hint'}</button>{/if}{#if !testing}<button class="primary" onclick={() => onPlay(progress.step, 'lesson')}>{lesson.id === 'defence' ? 'Demonstrate next move' : progress.step.color === 'b' ? 'Play example reply' : 'Play lesson move'}</button>{/if}</div>
+    <div class="actions">{#if mode !== 'learn'}<button disabled={autoReply} onclick={showHint}>{hint ? 'Show arrow again' : 'Give me a hint'}</button>{/if}{#if !testing && !autoReply}<button class="primary" onclick={() => onPlay(progress.step, 'lesson')}>{lesson.id === 'defence' ? 'Demonstrate next move' : progress.step.color === 'b' ? 'Play example reply' : 'Play lesson move'}</button>{/if}</div>
   {/if}
   <p class="training-feedback" role="status" aria-live="polite">{feedback}</p>
   <details class="watch"><summary>What should I watch out for?</summary><p>{lesson.watch}</p></details>
